@@ -1,0 +1,325 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'create_trek_screen.dart';
+import 'login_screen.dart';
+import 'chat_screen.dart';
+import 'trek_details_screen.dart';
+import 'live_tracking_screen.dart';
+import 'sos_alerts_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  final String token;
+  final String role;
+
+  const HomeScreen({super.key, required this.token, required this.role});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  List<dynamic> _treks = [];
+  bool _isLoading = true;
+  String _errorMessage = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchTreks();
+  }
+
+  Future<void> _fetchTreks() async {
+    String baseUrl = 'http://localhost:3000';
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      baseUrl = 'http://10.0.2.2:3000';
+    }
+
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/api/treks'));
+      if (response.statusCode == 200) {
+        setState(() {
+          _treks = jsonDecode(response.body);
+          _isLoading = false;
+        });
+      } else {
+        // Handle error
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Failed to load treks: ${response.statusCode}';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Error: $e';
+      });
+    }
+  }
+
+  Future<void> _bookTrek(String trekId, Map<String, dynamic> trek) async {
+    String baseUrl = 'http://localhost:3000';
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      baseUrl = 'http://10.0.2.2:3000';
+    }
+
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/bookings'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.token}',
+        },
+        body: jsonEncode({'trekId': trekId}),
+      );
+
+      if (response.statusCode == 201) {
+        final booking = jsonDecode(response.body);
+        
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Booking Confirmed! Opening chat...')),
+          );
+          
+          // Navigate to chat screen
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => ChatScreen(
+                trekId: trekId,
+                trekTitle: trek['title'],
+                token: widget.token,
+                bookingId: booking['_id'],
+                trekCost: trek['cost'],
+              ),
+            ),
+          );
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed: ${response.body}')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Sahara Treks'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            onPressed: () {
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (context) => const LoginScreen()),
+              );
+            },
+          ),
+        ],
+      ),
+      drawer: _buildDrawer(),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _errorMessage.isNotEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(_errorMessage, style: const TextStyle(color: Colors.red)),
+                      const SizedBox(height: 20),
+                      ElevatedButton(
+                        onPressed: _fetchTreks,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                )
+              : _treks.isEmpty
+                  ? const Center(child: Text('No treks available yet.\nGuides can create treks using the + button.'))
+                  : ListView.builder(
+              itemCount: _treks.length,
+              itemBuilder: (context, index) {
+                            trek: trek,
+                            token: widget.token,
+                            userRole: widget.role,
+                          ),
+                        ),
+                      ).then((refresh) {
+                        if (refresh == true) _fetchTreks();
+                      });
+                    },
+                  ),
+                );
+              },
+            ),
+      floatingActionButton: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (widget.role == 'user')
+            FloatingActionButton(
+              heroTag: 'sos',
+              backgroundColor: Colors.red,
+              onPressed: _sendSOS,
+              child: const Icon(Icons.sos, color: Colors.white),
+            ),
+          const SizedBox(height: 10),
+          if (widget.role == 'guide' || widget.role == 'admin')
+            FloatingActionButton(
+              heroTag: 'add',
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => CreateTrekScreen(token: widget.token),
+                  ),
+                ).then((_) => _fetchTreks());
+              },
+              child: const Icon(Icons.add),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _sendSOS() async {
+    String baseUrl = 'http://localhost:3000';
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      baseUrl = 'http://10.0.2.2:3000';
+    }
+
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/sos'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.token}',
+        },
+        body: jsonEncode({'lat': 27.7172, 'lng': 85.3240}), // Mock Kathmandu location
+      );
+
+      if (response.statusCode == 201) {
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('SOS SENT!'),
+            content: const Text('Emergency alert sent to guides and admins.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))
+            ],
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to send SOS: ${response.body}')),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e')),
+      );
+    }
+  }
+
+  Widget _buildDrawer() {
+    return Drawer(
+      child: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          DrawerHeader(
+            decoration: BoxDecoration(
+              color: Colors.orange,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                const Icon(Icons.hiking, size: 50, color: Colors.white),
+                const SizedBox(height: 10),
+                const Text(
+                  'Sahara',
+                  style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  widget.role.toUpperCase(),
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                ),
+              ],
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.home),
+            title: const Text('Home'),
+            onTap: () => Navigator.pop(context),
+          ),
+          if (widget.role == 'guide' || widget.role == 'admin')
+            ListTile(
+              leading: const Icon(Icons.map, color: Colors.blue),
+              title: const Text('Live Tracking'),
+              subtitle: const Text('Track trek members'),
+              onTap: () {
+                Navigator.pop(context);
+                // For demo, use first trek if available
+                if (_treks.isNotEmpty) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => LiveTrackingScreen(
+                        trekId: _treks[0]['_id'],
+                        trekTitle: _treks[0]['title'],
+                        token: widget.token,
+                        userId: 'current_user_id', // Should be from auth
+                        isGuide: widget.role == 'guide',
+                      ),
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('No active treks')),
+                  );
+                }
+              },
+            ),
+          if (widget.role == 'guide' || widget.role == 'admin')
+            ListTile(
+              leading: const Icon(Icons.warning, color: Colors.red),
+              title: const Text('SOS Alerts'),
+              subtitle: const Text('Emergency notifications'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => SOSAlertsScreen(token: widget.token),
+                  ),
+                );
+              },
+            ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.logout, color: Colors.grey),
+            title: const Text('Logout'),
+            onTap: () {
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (context) => const LoginScreen()),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
